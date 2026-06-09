@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Modbus Sniffer Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #1a2332;
+      --text: #e8eef4;
+      --muted: #8b9cb3;
+      --accent: #3d9eff;
+      --ok: #34d399;
+      --err: #f87171;
+      --border: #2a3a4f;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 1.5rem;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    h1 { font-size: 1.35rem; font-weight: 600; }
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--err);
+    }
+    .dot.ok { background: var(--ok); }
+    .section-title {
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: var(--muted);
+      margin: 0 0 0.65rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .section { margin-bottom: 0; }
+    .dashboard-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
+      gap: 1.25rem;
+      align-items: start;
+      margin-bottom: 1.25rem;
+    }
+    .dashboard-left {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      min-width: 0;
+    }
+    .dashboard-right {
+      position: sticky;
+      top: 1.5rem;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      height: fit-content;
+      max-height: calc(100vh - 3rem);
+    }
+    .section-block {
+      padding-bottom: 1.25rem;
+    }
+    .section-block + .section-block {
+      border-top: 1px solid var(--border);
+      padding-top: 1.25rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 1rem;
+    }
+    .dashboard-right .grid {
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    }
+    .grid.secondary .card {
+      opacity: 0.88;
+      border-style: dashed;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+    }
+    .card .label { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.35rem; }
+    .card .value { font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .card .unit { font-size: 0.85rem; color: var(--accent); margin-left: 0.25rem; }
+    .card .addr { font-size: 0.72rem; color: var(--muted); margin-top: 0.4rem; }
+    .card.err .value { color: var(--err); font-size: 0.95rem; }
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    .chart-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+      height: 280px;
+    }
+    .chart-wrap h2 { font-size: 0.95rem; font-weight: 500; color: var(--muted); margin-bottom: 0.75rem; }
+    .meta { margin-top: 1rem; font-size: 0.78rem; color: var(--muted); }
+    .cycle-panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+      margin-bottom: 0;
+      flex-shrink: 0;
+    }
+    .cycle-panel.active { border-color: var(--accent); }
+    .cycle-panel.candidate { border-color: #fbbf24; }
+    .cycle-header {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.5rem;
+      margin-bottom: 0.85rem;
+    }
+    .cycle-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      background: #243044;
+      color: var(--muted);
+    }
+    .cycle-badge.standby { color: var(--muted); }
+    .cycle-badge.candidate { background: #3d3018; color: #fbbf24; }
+    .cycle-badge.active { background: #1a3048; color: var(--accent); }
+    .cycle-badge .pulse {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .cycle-badge.active .pulse,
+    .cycle-badge.candidate .pulse {
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .cycle-config {
+      font-size: 0.72rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .cycle-table-wrap {
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+    .cycle-pagination {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 0.35rem;
+    }
+    .cycle-pagination-btns {
+      display: flex;
+      gap: 0.35rem;
+    }
+    .cycle-page-btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 0.3rem 0.65rem;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .cycle-page-btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .cycle-page-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    @media (max-width: 960px) {
+      .dashboard-layout {
+        grid-template-columns: 1fr;
+      }
+      .dashboard-right {
+        position: static;
+        max-height: none;
+      }
+
+    }
+    table.cycle-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+      font-variant-numeric: tabular-nums;
+    }
+    table.cycle-table th,
+    table.cycle-table td {
+      padding: 0.55rem 0.75rem;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    table.cycle-table th {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      background: #141c28;
+    }
+    table.cycle-table tr:last-child td { border-bottom: none; }
+    table.cycle-table tbody tr:hover { background: #1e2a3c; }
+    .cycle-empty {
+      padding: 1.25rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    .cycle-flash {
+      animation: flash 0.6s ease;
+    }
+    @keyframes flash {
+      0% { background: #1e3a2f; }
+      100% { background: transparent; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Modbus Serial Sniffer</h1>
+    <div class="status">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">Menghubungkan...</span>
+    </div>
+  </header>
+
+  <div class="dashboard-layout">
+    <div class="dashboard-left">
+      <div class="section section-block">
+        <h2 class="section-title">Metrik utama</h2>
+        <div class="grid" id="cardsPrimary"></div>
+      </div>
+
+      <div class="section section-block">
+        <h2 class="section-title">Rasio CT / PT</h2>
+        <div class="grid" id="cardsConfig"></div>
+      </div>
+
+      <div class="section section-block">
+        <h2 class="section-title">Register mentah (secondary)</h2>
+        <div class="grid secondary" id="cardsRaw"></div>
+      </div>
+    </div>
+
+    <div class="dashboard-right">
+      <h2 class="section-title">Deteksi cycle</h2>
+      <div class="cycle-panel" id="cyclePanel">
+        <div class="cycle-header">
+          <span class="cycle-badge standby" id="cycleBadge">
+            <span class="pulse"></span>
+            <span id="cycleStateLabel">Standby</span>
+          </span>
+          <span class="cycle-config" id="cycleConfig"></span>
+        </div>
+        <div class="grid" id="cycleCards"></div>
+      </div>
+      <div class="cycle-table-wrap">
+        <table class="cycle-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Mulai</th>
+              <th>Selesai</th>
+              <th>Durasi</th>
+              <th>Import</th>
+              <th>Export</th>
+              <th>Puncak</th>
+            </tr>
+          </thead>
+          <tbody id="cycleTableBody">
+            <tr><td colspan="7" class="cycle-empty">Belum ada cycle tersimpan</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="cycle-pagination">
+        <span id="cyclePageInfo">—</span>
+        <div class="cycle-pagination-btns">
+          <button type="button" class="cycle-page-btn" id="cyclePrevBtn">‹ Prev</button>
+          <button type="button" class="cycle-page-btn" id="cycleNextBtn">Next ›</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="charts" id="charts"></div>
+  <p class="meta" id="meta"></p>
+
+  <script>
+    const CARD_PRIMARY = {{ card_primary | tojson }};
+    const CARD_CONFIG = {{ card_config | tojson }};
+    const CARD_RAW = {{ card_raw | tojson }};
+    const CHART_GROUPS = {{ chart_groups | tojson }};
+    const CYCLE_CONFIG = {{ cycle_config | tojson }};
+    const POLL_MS = {{ poll_ms }};
+
+    const STATE_LABELS = {
+      standby: "Standby",
+      candidate: "Kandidat (noise filter)",
+      active: "Cycle aktif",
+    };
+
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const metaEl = document.getElementById("meta");
+    const chartsEl = document.getElementById("charts");
+    const cyclePanel = document.getElementById("cyclePanel");
+    const cycleBadge = document.getElementById("cycleBadge");
+    const cycleStateLabel = document.getElementById("cycleStateLabel");
+    const cycleConfigEl = document.getElementById("cycleConfig");
+    const cycleCardsEl = document.getElementById("cycleCards");
+    const cycleTableBody = document.getElementById("cycleTableBody");
+    const cyclePageInfo = document.getElementById("cyclePageInfo");
+    const cyclePrevBtn = document.getElementById("cyclePrevBtn");
+    const cycleNextBtn = document.getElementById("cycleNextBtn");
+
+    const CYCLE_PAGE_SIZE = 5;
+    let lastCycleCount = 0;
+    let cycleRows = [];
+    let cyclePage = 1;
+
+    const chartInstances = CHART_GROUPS.map((group, gi) => {
+      const wrap = document.createElement("div");
+      wrap.className = "chart-wrap";
+      wrap.innerHTML = `<h2>${group.title}</h2><canvas></canvas>`;
+      chartsEl.appendChild(wrap);
+
+      const datasets = group.keys.map((key, i) => ({
+        label: key,
+        data: [],
+        borderColor: `hsl(${(gi * 120 + i * 67) % 360}, 70%, 55%)`,
+        backgroundColor: "transparent",
+        tension: 0.25,
+        pointRadius: 0,
+        borderWidth: 2,
+      }));
+
+      const instance = new Chart(wrap.querySelector("canvas"), {
+        type: "line",
+        data: { labels: [], datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { mode: "index", intersect: false },
+          scales: {
+            x: {
+              ticks: { maxTicksLimit: 8, color: "#8b9cb3", font: { size: 10 } },
+              grid: { color: "#2a3a4f" },
+            },
+            y: {
+              ticks: { color: "#8b9cb3" },
+              grid: { color: "#2a3a4f" },
+            },
+          },
+          plugins: {
+            legend: { labels: { color: "#e8eef4" } },
+          },
+        },
+      });
+
+      return { group, instance };
+    });
+
+    function fmtTime(ts) {
+      return new Date(ts * 1000).toLocaleTimeString("id-ID");
+    }
+
+    function fmtNum(v) {
+      if (v === null || v === undefined) return "—";
+      if (Math.abs(v) >= 10000) return v.toFixed(1);
+      if (Math.abs(v) >= 1000) return v.toFixed(2);
+      if (Math.abs(v) >= 10) return v.toFixed(2);
+      return v.toFixed(4);
+    }
+
+    function fmtDuration(s) {
+      if (s === null || s === undefined) return "—";
+      if (s < 60) return `${s.toFixed(1)} dtk`;
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return `${m} m ${rem.toFixed(0)} dtk`;
+    }
+
+    function renderCycleConfig(status) {
+      const standby = status?.standby_power ?? CYCLE_CONFIG.standby_power ?? 200;
+      const err = CYCLE_CONFIG.efficiency_error_pct ?? 10;
+      const minTime = status?.min_time_s ?? CYCLE_CONFIG.min_time_s ?? 1;
+      const range = status?.standby_range;
+      const rangeTxt = range
+        ? `${fmtNum(range[0])}–${fmtNum(range[1])} W`
+        : `±${err}%`;
+      cycleConfigEl.textContent =
+        `Standby ${standby} W (${rangeTxt}) · filter noise ${minTime} dtk · total ${status?.total_cycles ?? 0} cycle`;
+    }
+
+    function renderCycleCards(status) {
+      const active = status?.active_cycle;
+      const last = status?.last_cycle;
+      const cards = [];
+
+      if (active) {
+        const isCandidate = !!active.candidate;
+        cards.push({
+          label: isCandidate ? "Waktu kandidat" : "Durasi cycle",
+          value: fmtDuration(active.elapsed_s),
+          unit: "",
+        });
+        if (active.peak_power_w != null) {
+          cards.push({
+            label: "Puncak daya",
+            value: fmtNum(active.peak_power_w),
+            unit: "W",
+          });
+        }
+        cards.push({
+          label: "Mulai",
+          value: fmtTime(active.start_ts),
+          unit: "",
+        });
+      } else if (last) {
+        cards.push({
+          label: "Cycle terakhir",
+          value: `#${last.id}`,
+          unit: "",
+        });
+        cards.push({
+          label: "Durasi",
+          value: fmtDuration(last.duration_s),
+          unit: "",
+        });
+        cards.push({
+          label: "Import",
+          value: fmtNum(last.energy_import_kwh),
+          unit: "kWh",
+        });
+        cards.push({
+          label: "Export",
+          value: fmtNum(last.energy_export_kwh),
+          unit: "kWh",
+        });
+      } else {
+        cards.push({
+          label: "Status",
+          value: "Menunggu lonjakan daya",
+          unit: "",
+        });
+      }
+
+      cycleCardsEl.innerHTML = cards.map((c) => `
+        <div class="card">
+          <div class="label">${c.label}</div>
+          <div class="value">${c.value}${c.unit ? `<span class="unit">${c.unit}</span>` : ""}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderCycleStatus(status) {
+      const state = status?.state || "standby";
+      cycleBadge.className = `cycle-badge ${state}`;
+      cycleStateLabel.textContent = STATE_LABELS[state] || state;
+      cyclePanel.className = `cycle-panel${state === "active" || state === "candidate" ? " " + state : ""}`;
+      renderCycleConfig(status);
+      renderCycleCards(status);
+    }
+
+    function cycleTotalPages() {
+      return Math.max(1, Math.ceil(cycleRows.length / CYCLE_PAGE_SIZE));
+    }
+
+    function renderCyclePagination() {
+      const total = cycleTotalPages();
+      if (!cycleRows.length) {
+        cyclePageInfo.textContent = "0 cycle";
+        cyclePrevBtn.disabled = true;
+        cycleNextBtn.disabled = true;
+        return;
+      }
+      const start = (cyclePage - 1) * CYCLE_PAGE_SIZE + 1;
+      const end = Math.min(cyclePage * CYCLE_PAGE_SIZE, cycleRows.length);
+      cyclePageInfo.textContent =
+        `${start}–${end} dari ${cycleRows.length} · hal ${cyclePage}/${total}`;
+      cyclePrevBtn.disabled = cyclePage <= 1;
+      cycleNextBtn.disabled = cyclePage >= total;
+    }
+
+    function renderCycleTablePage(flashFirst = false) {
+      if (!cycleRows.length) {
+        cycleTableBody.innerHTML =
+          '<tr><td colspan="7" class="cycle-empty">Belum ada cycle tersimpan</td></tr>';
+        renderCyclePagination();
+        return;
+      }
+
+      const total = cycleTotalPages();
+      if (cyclePage > total) cyclePage = total;
+
+      const offset = (cyclePage - 1) * CYCLE_PAGE_SIZE;
+      const pageRows = cycleRows.slice(offset, offset + CYCLE_PAGE_SIZE);
+
+      cycleTableBody.innerHTML = pageRows.map((c, i) => `
+        <tr${flashFirst && i === 0 && cyclePage === 1 ? ' class="cycle-flash"' : ""}>
+          <td>${c.id}</td>
+          <td>${fmtTime(c.start_ts)}</td>
+          <td>${fmtTime(c.end_ts)}</td>
+          <td>${fmtDuration(c.duration_s)}</td>
+          <td>${fmtNum(c.energy_import_kwh)}</td>
+          <td>${fmtNum(c.energy_export_kwh)}</td>
+          <td>${fmtNum(c.peak_power_w)}</td>
+        </tr>
+      `).join("");
+      renderCyclePagination();
+    }
+
+    function setCycleData(cycles, jumpToFirst = false) {
+      cycleRows = (cycles || []).slice().reverse();
+      if (jumpToFirst) {
+        cyclePage = 1;
+      } else if (cyclePage > cycleTotalPages()) {
+        cyclePage = cycleTotalPages();
+      }
+      renderCycleTablePage(jumpToFirst);
+    }
+
+    cyclePrevBtn.addEventListener("click", () => {
+      if (cyclePage > 1) {
+        cyclePage -= 1;
+        renderCycleTablePage();
+      }
+    });
+
+    cycleNextBtn.addEventListener("click", () => {
+      if (cyclePage < cycleTotalPages()) {
+        cyclePage += 1;
+        renderCycleTablePage();
+      }
+    });
+
+    function renderCard(name, f) {
+      const ok = f.ok;
+      const cls = ok ? "card" : "card err";
+      const val = ok ? fmtNum(f.value) : (f.error || "Error");
+      const unit = ok && f.unit ? `<span class="unit">${f.unit}</span>` : "";
+      const addr = f.address ? `<div class="addr">${f.address}</div>` : "";
+      const tag = f.computed ? " (rumus)" : "";
+      return `
+        <div class="${cls}">
+          <div class="label">${f.description || name}${tag}</div>
+          <div class="value">${val}${unit}</div>
+          ${addr}
+        </div>`;
+    }
+
+    function renderSection(el, keys, fields) {
+      const items = keys
+        .map((key) => (fields[key] ? [key, fields[key]] : null))
+        .filter(Boolean);
+      if (!items.length) {
+        el.innerHTML = '<div class="card"><span class="label">Menunggu data...</span></div>';
+        return;
+      }
+      el.innerHTML = items.map(([name, f]) => renderCard(name, f)).join("");
+    }
+
+    function renderCards(fields) {
+      renderSection(document.getElementById("cardsPrimary"), CARD_PRIMARY, fields || {});
+      renderSection(document.getElementById("cardsConfig"), CARD_CONFIG, fields || {});
+      renderSection(document.getElementById("cardsRaw"), CARD_RAW, fields || {});
+    }
+
+    function updateCharts(history) {
+      const labels = history.map((h) => fmtTime(h.ts));
+      chartInstances.forEach(({ group, instance }) => {
+        instance.data.labels = labels;
+        group.keys.forEach((key, i) => {
+          instance.data.datasets[i].data = history.map((h) => h.values[key] ?? null);
+        });
+        instance.update("none");
+      });
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch("/api/state");
+        const data = await res.json();
+        const latest = data.latest || {};
+        const connected = latest.connected;
+
+        statusDot.classList.toggle("ok", connected);
+        statusText.textContent = connected
+          ? `Terhubung · polling ${(data.poll_interval_s * 1000).toFixed(0)} ms`
+          : `Terputus${latest.error ? ": " + latest.error : ""}`;
+
+        renderCards(latest.fields);
+        updateCharts(data.history || []);
+
+        const cycleStatus = data.cycle_status || latest.cycle || {};
+        renderCycleStatus(cycleStatus);
+        const totalCycles = cycleStatus.total_cycles ?? 0;
+        const newCycle = totalCycles > lastCycleCount;
+        setCycleData(data.cycles || [], newCycle);
+        lastCycleCount = totalCycles;
+
+        if (latest.ts) {
+          const cycleFile = cycleStatus.output_file
+            ? cycleStatus.output_file.split(/[/\\]/).pop()
+            : "cycles.json";
+          metaEl.textContent =
+            `Update terakhir: ${fmtTime(latest.ts)} · buffer ${data.history_len} titik · cycle disimpan ke ${cycleFile}`;
+        }
+      } catch (e) {
+        statusDot.classList.remove("ok");
+        statusText.textContent = "Gagal ambil API: " + e.message;
+      }
+    }
+
+    renderCycleStatus({});
+    setCycleData([]);
+    poll();
+    setInterval(poll, POLL_MS);
+  </script>
+</body>
+</html>

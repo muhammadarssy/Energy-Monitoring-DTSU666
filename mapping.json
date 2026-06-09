@@ -1,0 +1,91 @@
+{
+    "address": {
+        "0x0006": {
+            "name": "IrAt",
+            "description": "CT ratio",
+            "unit": "A",
+            "value": 1,
+            "type": "int"
+        },
+        "0x0007": {
+            "name": "UrAt",
+            "description": "PT ratio",
+            "unit": "V",
+            "value": 1,
+            "type": "int"
+        },
+        "0x2012": {
+            "name": "Pt",
+            "description": "Total power",
+            "unit": "W",
+            "value": 1,
+            "type": "float_inverse"
+        },
+        "0x401E": {
+            "name": "ImpEp",
+            "description": "Energy import",
+            "unit": "kWh",
+            "value": 1,
+            "type": "float_inverse"
+        },
+        "0x4028": {
+            "name": "ExpEp",
+            "description": "Energy export",
+            "unit": "kWh",
+            "value": 1,
+            "type": "float_inverse"
+        }
+    },
+    "config": {
+        "port": "/dev/ttyACM1",
+        "baudrate": 9600,
+        "bytesize": 8,
+        "parity": "N",
+        "stopbits": 1,
+        "timeout": 1
+    },
+    "postgres": {
+        "enabled": false,
+        "host": "localhost",
+        "port": 5432,
+        "database": "energy_monitoring",
+        "user": "postgres",
+        "password": "your_password",
+        "table": "poll_samples",
+        "batch_size": 20,
+        "flush_interval_s": 2,
+        "connect_timeout_s": 5
+    },
+    "cycle": {
+        "standby_power": 200,
+        "efficiency_error_pct": 10,
+        "min_time_s": 1,
+        "power_field": "Pt",
+        "energy_import_field": "Energy Import",
+        "energy_export_field": "Energy Export",
+        "output_file": "cycles.json"
+    },
+    "formula": {
+        "Pt": {
+            "rumus": "Pt * (UrAt *0.1) * IrAt * 0.1",
+            "type": "float",
+            "unit": "W",
+            "value": 1,
+            "description": "Total power"
+        },
+        "Energy Import": {
+            "rumus": "ImpEp * UrAt * IrAt",
+            "type": "float",
+            "unit": "kWh",
+            "value": 1,
+            "description": "Energy import"
+        },
+        "Energy Export": {
+            "rumus": "ExpEp * UrAt * IrAt",
+            "type": "float",
+            "unit": "kWh",
+            "value": 1,
+            "description": "Energy export"
+        }
+    }
+}
