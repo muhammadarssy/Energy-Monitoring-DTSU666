@@ -181,7 +181,6 @@ class ModbusSniffer:
         return computed
 
     def _poll_once(self) -> None:
-        self._maybe_reload_mapping()
         addresses = self._mapping.get("address", {})
         formulas = self._mapping.get("formula", {})
         raw_values: dict[str, float | int] = {}
@@ -299,6 +298,7 @@ class ModbusSniffer:
 
     def _run_loop(self) -> None:
         while not self._stop.is_set():
+            self._maybe_reload_mapping()
             try:
                 if not self._client or not self._client.connected:
                     if self._client:

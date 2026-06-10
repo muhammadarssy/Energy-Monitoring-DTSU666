@@ -14,12 +14,15 @@ DEFAULT_POSTGRES_CONFIG = {
     "host": "localhost",
     "port": 5432,
     "database": "energy_monitoring",
+    "admin_database": "postgres",
     "user": "postgres",
     "password": "your_password",
     "table": "poll_samples",
     "batch_size": 20,
     "flush_interval_s": 2,
     "connect_timeout_s": 5,
+    "auto_create_database": True,
+    "auto_create_table": True,
 }
 
 CREATE_TABLE_SQL = """
@@ -40,6 +43,12 @@ CREATE_INDEX_SQL = "CREATE INDEX IF NOT EXISTS idx_{table}_ts ON {table} (ts DES
 
 def _utc_from_ts(ts: float) -> datetime:
     return datetime.fromtimestamp(ts, tz=timezone.utc)
+
+
+def _validate_identifier(name: str, label: str) -> str:
+    if not name or not name.replace("_", "").isalnum():
+        raise ValueError(f"{label} tidak valid: {name!r}")
+    return name
 
 
 def _sample_row(sample: dict) -> tuple:
@@ -71,6 +80,7 @@ class PostgresWriter:
         self.batches_written = 0
         self.queue_size = 0
         self._dropped = 0
+        self._schema_ready = False
 
     @property
     def batch_size(self) -> int:
@@ -89,32 +99,76 @@ class PostgresWriter:
             was_enabled = self.enabled
             self._cfg = {**DEFAULT_POSTGRES_CONFIG, **(config or {})}
             self.enabled = bool(self._cfg.get("enabled", False))
+            self._schema_ready = False
 
         if was_enabled and not self.enabled:
             self.stop(drain=True)
         elif not was_enabled and self.enabled:
             self.start()
 
-    def _connect(self):
+    def _connect_params(self, dbname: str) -> dict:
+        return {
+            "host": self._cfg["host"],
+            "port": int(self._cfg["port"]),
+            "dbname": dbname,
+            "user": self._cfg["user"],
+            "password": self._cfg["password"],
+            "connect_timeout": int(self._cfg.get("connect_timeout_s", 5)),
+        }
+
+    def _connect(self, dbname: str | None = None):
         import psycopg2
 
-        return psycopg2.connect(
-            host=self._cfg["host"],
-            port=int(self._cfg["port"]),
-            dbname=self._cfg["database"],
-            user=self._cfg["user"],
-            password=self._cfg["password"],
-            connect_timeout=int(self._cfg.get("connect_timeout_s", 5)),
+        target_db = dbname or self._cfg["database"]
+        return psycopg2.connect(**self._connect_params(target_db))
+
+    def _ensure_database(self) -> None:
+        if not self._cfg.get("auto_create_database", True):
+            return
+
+        from psycopg2 import sql
+
+        dbname = _validate_identifier(str(self._cfg["database"]), "database")
+        admin_db = _validate_identifier(
+            str(self._cfg.get("admin_database", "postgres")),
+            "admin_database",
         )
 
+        if dbname == admin_db:
+            logger.debug("Database target sama dengan admin_database (%s), lewati create", dbname)
+            return
+
+        conn = self._connect(admin_db)
+        conn.autocommit = True
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dbname,))
+                if cur.fetchone():
+                    logger.debug("Database sudah ada: %s", dbname)
+                    return
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(dbname)))
+                logger.info("Database dibuat: %s", dbname)
+        finally:
+            conn.close()
+
     def _ensure_table(self, conn) -> None:
-        table = self.table
-        if not table.replace("_", "").isalnum():
-            raise ValueError(f"Nama tabel tidak valid: {table}")
+        if not self._cfg.get("auto_create_table", True):
+            return
+
+        table = _validate_identifier(self.table, "table")
         with conn.cursor() as cur:
             cur.execute(CREATE_TABLE_SQL.format(table=table))
             cur.execute(CREATE_INDEX_SQL.format(table=table))
         conn.commit()
+        logger.info("Tabel siap: %s", table)
+
+    def _open_connection(self):
+        self._ensure_database()
+        conn = self._connect()
+        if not self._schema_ready:
+            self._ensure_table(conn)
+            self._schema_ready = True
+        return conn
 
     def _insert_batch(self, conn, batch: list[dict]) -> None:
         if not batch:
@@ -181,8 +235,7 @@ class PostgresWriter:
 
             try:
                 if conn is None or conn.closed:
-                    conn = self._connect()
-                    self._ensure_table(conn)
+                    conn = self._open_connection()
                     self.connected = True
                     logger.info(
                         "PostgreSQL terhubung: %s@%s/%s tabel=%s",
@@ -207,6 +260,7 @@ class PostgresWriter:
                     except Exception:
                         pass
                 conn = None
+                self._schema_ready = False
                 time.sleep(1)
 
         if conn and not conn.closed:

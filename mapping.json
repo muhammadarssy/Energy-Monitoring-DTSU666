@@ -45,24 +45,30 @@
         "timeout": 1
     },
     "postgres": {
-        "enabled": false,
+        "enabled": true,
         "host": "localhost",
-        "port": 5432,
-        "database": "energy_monitoring",
-        "user": "postgres",
-        "password": "your_password",
-        "table": "poll_samples",
+        "port": 5438,
+        "database": "postgres",
+        "admin_database": "postgres",
+        "user": "test",
+        "password": "password",
+        "table": "t_pv_data",
         "batch_size": 20,
         "flush_interval_s": 2,
-        "connect_timeout_s": 5
+        "connect_timeout_s": 5,
+        "auto_create_database": true,
+        "auto_create_table": true
     },
     "cycle": {
         "standby_power": 200,
         "efficiency_error_pct": 10,
         "min_time_s": 1,
         "power_field": "Pt",
+        "power_field_raw": "Pt_raw",
         "energy_import_field": "Energy Import",
+        "energy_import_field_raw": "ImpEp_raw",
         "energy_export_field": "Energy Export",
+        "energy_export_field_raw": "ExpEp_raw",
         "output_file": "cycles.json"
     },
     "formula": {

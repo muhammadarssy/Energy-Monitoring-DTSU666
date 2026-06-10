@@ -13,8 +13,11 @@ DEFAULT_CYCLE_CONFIG = {
     "efficiency_error_pct": 10,
     "min_time_s": 1,
     "power_field": "Pt",
+    "power_field_raw": "Pt_raw",
     "energy_import_field": "Energy Import",
+    "energy_import_field_raw": "ImpEp_raw",
     "energy_export_field": "Energy Export",
+    "energy_export_field_raw": "ExpEp_raw",
     "output_file": "cycles.json",
 }
 
@@ -31,8 +34,11 @@ class CycleDetector:
         self.efficiency_error_pct = float(cfg["efficiency_error_pct"])
         self.min_time_s = float(cfg["min_time_s"])
         self.power_field = cfg["power_field"]
+        self.power_field_raw = cfg.get("power_field_raw") or f"{self.power_field}_raw"
         self.energy_import_field = cfg["energy_import_field"]
+        self.energy_import_field_raw = cfg.get("energy_import_field_raw")
         self.energy_export_field = cfg["energy_export_field"]
+        self.energy_export_field_raw = cfg.get("energy_export_field_raw")
         self.output_path = self.base_dir / cfg["output_file"]
 
         margin = self.standby_power * self.efficiency_error_pct / 100.0
@@ -45,7 +51,10 @@ class CycleDetector:
         self._cycle_start_ts: float | None = None
         self._start_energy_import: float | None = None
         self._start_energy_export: float | None = None
+        self._start_energy_import_raw: float | None = None
+        self._start_energy_export_raw: float | None = None
         self._peak_power: float | None = None
+        self._peak_power_raw: float | None = None
         self._completed_cycles: list[dict] = []
         self._next_id = 1
 
@@ -85,8 +94,11 @@ class CycleDetector:
             self.efficiency_error_pct = float(cfg["efficiency_error_pct"])
             self.min_time_s = float(cfg["min_time_s"])
             self.power_field = cfg["power_field"]
+            self.power_field_raw = cfg.get("power_field_raw") or f"{self.power_field}_raw"
             self.energy_import_field = cfg["energy_import_field"]
+            self.energy_import_field_raw = cfg.get("energy_import_field_raw")
             self.energy_export_field = cfg["energy_export_field"]
+            self.energy_export_field_raw = cfg.get("energy_export_field_raw")
             new_output = self.base_dir / cfg["output_file"]
             if new_output != self.output_path:
                 self.output_path = new_output
@@ -107,7 +119,18 @@ class CycleDetector:
         self._cycle_start_ts = None
         self._start_energy_import = None
         self._start_energy_export = None
+        self._start_energy_import_raw = None
+        self._start_energy_export_raw = None
         self._peak_power = None
+        self._peak_power_raw = None
+
+    def _optional_float(self, values: dict[str, float | None], key: str | None) -> float | None:
+        if not key:
+            return None
+        value = values.get(key)
+        if value is None:
+            return None
+        return float(value)
 
     def _begin_candidate(
         self,
@@ -115,22 +138,31 @@ class CycleDetector:
         power: float,
         energy_import: float,
         energy_export: float,
+        *,
+        power_raw: float | None = None,
+        energy_import_raw: float | None = None,
+        energy_export_raw: float | None = None,
     ) -> None:
         self._state = self.STATE_CANDIDATE
         self._candidate_start_ts = ts
         self._start_energy_import = energy_import
         self._start_energy_export = energy_export
+        self._start_energy_import_raw = energy_import_raw
+        self._start_energy_export_raw = energy_export_raw
         self._peak_power = power
+        self._peak_power_raw = power_raw
         logger.info(
             "Cycle candidate | power=%.2f W > standby_high=%.2f W",
             power,
             self.standby_high,
         )
 
-    def _confirm_active(self, ts: float, power: float) -> None:
+    def _confirm_active(self, ts: float, power: float, *, power_raw: float | None = None) -> None:
         self._state = self.STATE_ACTIVE
         self._cycle_start_ts = self._candidate_start_ts or ts
         self._peak_power = max(self._peak_power or power, power)
+        if power_raw is not None:
+            self._peak_power_raw = max(self._peak_power_raw or power_raw, power_raw)
         logger.info(
             "Cycle aktif | mulai @ %s | power=%.2f W | min_time=%.1fs terpenuhi",
             time.strftime("%H:%M:%S", time.localtime(self._cycle_start_ts)),
@@ -143,6 +175,9 @@ class CycleDetector:
         ts: float,
         energy_import: float,
         energy_export: float,
+        *,
+        energy_import_raw: float | None = None,
+        energy_export_raw: float | None = None,
     ) -> dict | None:
         if self._cycle_start_ts is None:
             self._reset_to_standby()
@@ -162,6 +197,20 @@ class CycleDetector:
             "peak_power_w": round(self._peak_power or 0.0, 2),
             "standby_power": self.standby_power,
         }
+        if (
+            energy_import_raw is not None
+            and self._start_energy_import_raw is not None
+        ):
+            import_used_raw = energy_import_raw - self._start_energy_import_raw
+            record["energy_import_kwh_raw"] = round(max(0.0, import_used_raw), 6)
+        if (
+            energy_export_raw is not None
+            and self._start_energy_export_raw is not None
+        ):
+            export_used_raw = energy_export_raw - self._start_energy_export_raw
+            record["energy_export_kwh_raw"] = round(max(0.0, export_used_raw), 6)
+        if self._peak_power_raw is not None:
+            record["peak_power_w_raw"] = round(self._peak_power_raw, 2)
         self._next_id += 1
         self._completed_cycles.append(record)
         self._save_cycles()
@@ -191,13 +240,24 @@ class CycleDetector:
         power = float(power)
         energy_import = float(energy_import)
         energy_export = float(energy_export)
+        power_raw = self._optional_float(values, self.power_field_raw)
+        energy_import_raw = self._optional_float(values, self.energy_import_field_raw)
+        energy_export_raw = self._optional_float(values, self.energy_export_field_raw)
 
         with self._lock:
             completed = None
 
             if self._state == self.STATE_STANDBY:
                 if self._is_above_standby(power):
-                    self._begin_candidate(ts, power, energy_import, energy_export)
+                    self._begin_candidate(
+                        ts,
+                        power,
+                        energy_import,
+                        energy_export,
+                        power_raw=power_raw,
+                        energy_import_raw=energy_import_raw,
+                        energy_export_raw=energy_export_raw,
+                    )
 
             elif self._state == self.STATE_CANDIDATE:
                 if self._is_standby(power):
@@ -210,15 +270,31 @@ class CycleDetector:
                     self._reset_to_standby()
                 elif self._is_above_standby(power):
                     self._peak_power = max(self._peak_power or power, power)
+                    if power_raw is not None:
+                        self._peak_power_raw = max(
+                            self._peak_power_raw or power_raw,
+                            power_raw,
+                        )
                     elapsed = ts - (self._candidate_start_ts or ts)
                     if elapsed >= self.min_time_s:
-                        self._confirm_active(ts, power)
+                        self._confirm_active(ts, power, power_raw=power_raw)
 
             elif self._state == self.STATE_ACTIVE:
                 if self._is_standby(power):
-                    completed = self._finalize_cycle(ts, energy_import, energy_export)
+                    completed = self._finalize_cycle(
+                        ts,
+                        energy_import,
+                        energy_export,
+                        energy_import_raw=energy_import_raw,
+                        energy_export_raw=energy_export_raw,
+                    )
                 elif self._is_above_standby(power):
                     self._peak_power = max(self._peak_power or power, power)
+                    if power_raw is not None:
+                        self._peak_power_raw = max(
+                            self._peak_power_raw or power_raw,
+                            power_raw,
+                        )
 
             return completed
 
